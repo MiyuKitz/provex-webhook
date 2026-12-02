@@ -1153,7 +1153,9 @@ async function agEnter(a, symbol, sig, pos) {
   }
   const { equity: agEq, available } = await getAccountEquity(AG_ACCT);
   const prec = await getQuantityPrecision(symbol);
-  const lev = Math.max(1, Math.min(AGGRO_LEVERAGE, Math.floor(1 / (1.5 * d))));
+  // liquidation distance ~ 1/lev - maintenance margin. Isolated uses 1/(2 x stop) so liquidation sits ~1 full stop-width beyond
+  // the stop: survives the 0.3-0.85% stop slippage seen on demo. Dollar risk is unchanged (sized by stop distance, not leverage).
+  const lev = Math.max(1, Math.min(AGGRO_LEVERAGE, Math.floor(1 / ((AGGRO_ISOLATED ? 2 : 1.5) * d))));
   const bal = (AGGRO_SEPARATE || AGGRO_USE_EQUITY) && agEq ? agEq : a.balance;   // own/live account -> real equity compounds
   let notional = (bal * AGGRO_RISK) / d;
   const cap = (available || 0) * MAX_MARGIN_FRACTION * lev;
