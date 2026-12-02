@@ -38,7 +38,7 @@ const BINGX_API_SECRET = process.env.BINGX_API_SECRET;
 const BINGX_BASE_URL   = process.env.BINGX_BASE_URL || "https://open-api-vst.bingx.com";   // VST demo by default
 const IS_LIVE = !BINGX_BASE_URL.includes("vst");
 const DATA_DIR = process.env.DATA_DIR || __dirname;
-const SERVER_VERSION = "v27.2-maker-entry";
+const SERVER_VERSION = "v27.3-flip-guard";
 
 // v25.1 — one codebase, two deployments. The demo service keeps the defaults.
 // A second Railway service runs the REAL-money "Aggro only" copy with:
@@ -57,6 +57,23 @@ const AGGRO_USE_EQUITY = (process.env.AGGRO_USE_EQUITY || "off") === "on";   // 
 const AGGRO_KEY = process.env.AGGRO_BINGX_API_KEY, AGGRO_SECRET = process.env.AGGRO_BINGX_API_SECRET;
 const BOT_VERSION = "v26.9";
 const AGGRO_MAX_SAME = parseInt(process.env.AGGRO_MAX_SAME || "0", 10);   // v26.9: max open Aggro trades in one direction (0 = no cap)
+// v27.3 FLIP GUARD: when the market flips, every same-direction trade stops out together. After AGGRO_BREAK_STOPS
+// stop-losses on one side within AGGRO_BREAK_WINDOW_H hours, no new trades on that side for AGGRO_BREAK_PAUSE_H hours
+// (the other side keeps trading). 3-yr backtest with max 6: worst dip 94R -> 52R, total +239R -> +253R. 0 = off.
+const AGGRO_BREAK_STOPS = parseInt(process.env.AGGRO_BREAK_STOPS || "0", 10);
+const AGGRO_BREAK_WINDOW_H = +(process.env.AGGRO_BREAK_WINDOW_H || 12);
+const AGGRO_BREAK_PAUSE_H = +(process.env.AGGRO_BREAK_PAUSE_H || 24);
+function agFlipPause(a, side, now = Date.now()) {
+  if (!(AGGRO_BREAK_STOPS > 0)) return 0;
+  const stops = (a.history || []).filter(h => h.side === side && h.R <= -0.5 && h.closedAt)
+    .map(h => Date.parse(h.closedAt)).filter(x => x > now - (AGGRO_BREAK_WINDOW_H + AGGRO_BREAK_PAUSE_H) * 3600e3).sort((x, y) => x - y);
+  let until = 0;
+  for (let i = 0; i < stops.length; i++) {
+    const n = stops.filter(s => s <= stops[i] && s > stops[i] - AGGRO_BREAK_WINDOW_H * 3600e3).length;
+    if (n >= AGGRO_BREAK_STOPS) until = Math.max(until, stops[i] + AGGRO_BREAK_PAUSE_H * 3600e3);
+  }
+  return until > now ? until : 0;
+}
 const AGGRO_SEPARATE = !!(AGGRO_KEY && AGGRO_SECRET);
 const AG_ACCT = AGGRO_SEPARATE ? "aggro" : "main";
 const acctKeys = acct => acct === "aggro" && AGGRO_SEPARATE ? { key: AGGRO_KEY, secret: AGGRO_SECRET } : { key: BINGX_API_KEY, secret: BINGX_API_SECRET };
@@ -1111,6 +1128,17 @@ async function agEnter(a, symbol, sig, pos) {
   const [dMin, dMax] = TF_STOP[sig.tf || "1h"];
   if (d < dMin || d > dMax || (side === "Long" ? sig.stop >= px : sig.stop <= px)) { console.log(`Aggro: ${symbol} ${side} skipped, stop distance ${(d * 100).toFixed(2)}%`); return; }
   if (pos.positions.some(p => p.symbol === symbol && p.direction === side)) { console.log(`Aggro v2: ${symbol} ${side} skipped, that side is already held${AGGRO_SEPARATE ? " on the Aggro account" : " (Core or another trade)"}`); return; }
+  // v27.3 flip guard
+  const flipUntil = agFlipPause(a, side);
+  if (flipUntil) {
+    a.flipNotified = a.flipNotified || {};
+    if (a.flipNotified[side] !== flipUntil) {
+      a.flipNotified[side] = flipUntil; writeAggro(a);
+      await sendTelegram(`🧯 <b>Flip guard on: no new ${side.toLowerCase()}s</b>\n${AGGRO_BREAK_STOPS}+ ${side.toLowerCase()} trades hit their stop within ${AGGRO_BREAK_WINDOW_H}h, so the market may be turning. ${side} entries pause until ${new Date(flipUntil).toLocaleString("en-AU", { timeZone: "Australia/Melbourne", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })} (Melbourne). ${side === "Long" ? "Shorts" : "Longs"} can still trade.`);
+    }
+    console.log(`Aggro: ${symbol} ${side} skipped, flip guard until ${new Date(flipUntil).toISOString()}`);
+    return "flip";
+  }
   // v26.9 position cap: checked only after every other filter passed, so a skip here is a real lost setup
   const same = (a.open || []).filter(t => t.side === side).length;
   if (AGGRO_MAX_SAME > 0 && same >= AGGRO_MAX_SAME) {
