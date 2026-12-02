@@ -38,7 +38,7 @@ const BINGX_API_SECRET = process.env.BINGX_API_SECRET;
 const BINGX_BASE_URL   = process.env.BINGX_BASE_URL || "https://open-api-vst.bingx.com";   // VST demo by default
 const IS_LIVE = !BINGX_BASE_URL.includes("vst");
 const DATA_DIR = process.env.DATA_DIR || __dirname;
-const SERVER_VERSION = "v27.3";
+const SERVER_VERSION = "v27.4";
 
 // v25.1 — one codebase, two deployments. The demo service keeps the defaults.
 // A second Railway service runs the REAL-money "Aggro only" copy with:
@@ -233,6 +233,7 @@ function stampNow() {
   return `🕒 ${mel} (${d.toISOString().slice(0, 16).replace("T", " ")} UTC)`;
 }
 async function sendTelegram(message) {
+  message = String(message).replace(/NCCOGOLD2USD-?(USDT)?/g, "GOLD");   // v27.4: friendly name for BingX TradFi gold
   const url  = `https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage`;
   const body = JSON.stringify({
     chat_id:    TELEGRAM_CHAT_ID,
@@ -1055,18 +1056,19 @@ async function agQueryOrder(symbol, id) {
 }
 // Returns { filled, avg } of the maker part (filled may be 0), or null if the limit order couldn't be placed.
 async function agMakerEntry(symbol, side, leg, qty, prec) {
-  const top = await agBookTop(symbol); if (!top) return null;
+  const top = await agBookTop(symbol); if (!top) return { filled: 0, avg: 0, why: "no order book price" };
   const buy = side === "Long", price = buy ? top.bid : top.ask;
   const o = await agOrder({ symbol, side: buy ? "BUY" : "SELL", positionSide: leg, type: "LIMIT", price, quantity: qty, timeInForce: "PostOnly" });
-  if (!o.ok) { console.log(`Aggro maker entry ${symbol}: limit refused (${JSON.stringify(o.r).slice(0, 150)}), using market`); return null; }
+  if (!o.ok) { console.log(`Aggro maker entry ${symbol}: limit refused (${JSON.stringify(o.r).slice(0, 150)}), using market`); return { filled: 0, avg: 0, why: "limit refused by BingX" }; }
   const key = `${symbol}|${leg}`; agPending.add(key);
   try {
-    let filled = 0, avg = 0; const end = Date.now() + AGGRO_MAKER_WAIT_SEC * 1000;
+    let filled = 0, avg = 0, rejected = false; const end = Date.now() + AGGRO_MAKER_WAIT_SEC * 1000;
     while (Date.now() < end) {
       await agSleep(5000);
       const q = await agQueryOrder(symbol, o.id);
       if (!q) continue;
       filled = q.filled; avg = q.avg || avg;
+      if (q.status === "CANCELLED" || q.status === "FAILED") rejected = q.filled === 0;
       if (q.status === "FILLED" || q.status === "CANCELLED" || q.status === "FAILED") break;   // post-only can be cancelled at once if price jumped
     }
     if (filled < qty) {
@@ -1077,7 +1079,8 @@ async function agMakerEntry(symbol, side, leg, qty, prec) {
     }
     filled = Number(Math.min(filled, qty).toFixed(prec));
     console.log(`Aggro maker entry ${symbol} ${side}: ${filled}/${qty} filled as maker @${avg || price}`);
-    return { filled, avg: filled > 0 ? (avg || price) : 0, limit: price };
+    const why = filled >= qty ? "" : rejected ? "price moved, post-only cancelled" : `limit not filled in ${AGGRO_MAKER_WAIT_SEC}s`;
+    return { filled, avg: filled > 0 ? (avg || price) : 0, limit: price, why };
   } finally { agPending.delete(key); }
 }
 async function agMoveStop(t, exitSide, qty, price) {
@@ -1211,7 +1214,7 @@ async function agEnter(a, symbol, sig, pos) {
 <b>${coin}USDT</b> │ ${side} │ ${tfU} │ ${lev}x
 <b>Confluence: ${sig.score}/${AGGRO_STRATS.length}</b> strategies agree
 
-<b>Entry:</b> $${agFmt(fillPx)} ${makerPct >= 100 ? "(maker ✅ low fee)" : makerPct > 0 ? `(${makerPct}% maker, rest market)` : "(market)"}
+<b>Entry:</b> $${agFmt(fillPx)} ${makerPct >= 100 ? "(maker ✅ low fee)" : makerPct > 0 ? `(${makerPct}% maker, rest market: ${mk?.why || "not filled"})` : `(market${mk?.why ? ": " + mk.why : AGGRO_MAKER ? "" : ", maker entries off"})`}
 <b>Stop loss:</b> $${agFmt(sig.stop)} (${(d * 100).toFixed(2)}% away, beyond the trigger candle / zone)
 ${trail2 ? `<b>Breakeven:</b> at +${AGGRO_BE_R}R ($${agFmt(fillPx + sgn * AGGRO_BE_R * R)}) the stop moves to entry, so it can't become a loss
 <b>Lock-in:</b> at +2R ($${agFmt(fillPx + sgn * 2 * R)}) the stop jumps to +1R ($${agFmt(fillPx + sgn * R)})
