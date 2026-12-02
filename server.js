@@ -38,7 +38,7 @@ const BINGX_API_SECRET = process.env.BINGX_API_SECRET;
 const BINGX_BASE_URL   = process.env.BINGX_BASE_URL || "https://open-api-vst.bingx.com";   // VST demo by default
 const IS_LIVE = !BINGX_BASE_URL.includes("vst");
 const DATA_DIR = process.env.DATA_DIR || __dirname;
-const SERVER_VERSION = "v27.4";
+const SERVER_VERSION = "v27.5";
 
 // v25.1 — one codebase, two deployments. The demo service keeps the defaults.
 // A second Railway service runs the REAL-money "Aggro only" copy with:
@@ -233,7 +233,7 @@ function stampNow() {
   return `🕒 ${mel} (${d.toISOString().slice(0, 16).replace("T", " ")} UTC)`;
 }
 async function sendTelegram(message) {
-  message = String(message).replace(/NCCOGOLD2USD-?(USDT)?/g, "GOLD");   // v27.4: friendly name for BingX TradFi gold
+  message = String(message).replace(/NCCOGOLD2USD-?(USDT)?/g, "GOLD").replace(/NCCOXAG2USD-?(USDT)?/g, "SILVER").replace(/NCCOXPT2USD-?(USDT)?/g, "PLATINUM");   // friendly names for BingX TradFi metals
   const url  = `https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage`;
   const body = JSON.stringify({
     chat_id:    TELEGRAM_CHAT_ID,
@@ -1036,6 +1036,7 @@ const agSleep = ms => new Promise(r => setTimeout(r, ms));
 // Whatever isn't filled within AGGRO_MAKER_WAIT_SEC is cancelled and the rest is bought at market, so no setup is
 // ever missed. Stops stay STOP_MARKET (taker) on purpose: a stop must always fill.
 const AGGRO_MAKER = (process.env.AGGRO_MAKER || "on").toLowerCase() !== "off";
+const AGGRO_ISOLATED = (process.env.AGGRO_MARGIN || "cross").toLowerCase() === "isolated";   // v27.5
 const AGGRO_MAKER_WAIT_SEC = Math.max(10, Math.min(240, +(process.env.AGGRO_MAKER_WAIT_SEC || 60)));
 const agPending = new Set();   // "SYMBOL|LEG" while a maker entry is working (watchdog leaves it alone)
 async function agBookTop(symbol) {
@@ -1168,6 +1169,14 @@ async function agEnter(a, symbol, sig, pos) {
       await sendTelegram(`⏸️ <b>Aggro setup skipped: no free margin</b>\n${coin}USDT ${side} │ ${sig.tf.toUpperCase()} │ ${sig.score}/${AGGRO_STRATS.length} strategies agree\nFree margin on the account: ${(+available || 0).toFixed(2)} USDT. Other open positions are using it.\nThe bot keeps checking and enters if margin frees up while the setup is still valid.`);
     }
     return "nomargin";
+  }
+  // v27.5 ISOLATED MARGIN: each trade only risks its own margin, so a stop that fails to fill (gap, outage) can't drain
+  // the shared wallet. Leverage is already capped at 1/(1.5 x stop distance), so liquidation sits beyond the stop.
+  if (AGGRO_ISOLATED) {
+    try {
+      const mr = await bingxRequest("POST", "/openApi/swap/v2/trade/marginType", { symbol, marginType: "ISOLATED" }, AG_ACCT);
+      if (mr?.code !== 0 && !/same|already|no need|not modified/i.test(mr?.msg || "")) console.log(`Aggro ${symbol}: could not set isolated margin (${JSON.stringify(mr).slice(0, 150)}), trading with current mode`);
+    } catch (e) { console.log(`Aggro ${symbol}: isolated margin call failed (${e.message}), trading with current mode`); }
   }
   await bingxRequest("POST", "/openApi/swap/v2/trade/leverage", { symbol, side: leg, leverage: lev }, AG_ACCT);
   // v27.2: maker (post-only) first, market for whatever is left

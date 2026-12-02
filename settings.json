@@ -1,7 +1,7 @@
 {
   "_note": "Strategy settings (no secrets). These override the server's env file. Changed by commit; the server picks them up within 2 minutes.",
   "_why_v26_6": "Nov 4 2026, 3-year test on 28 coins: score 4+ / coin 28d trend / stop >= 1.5% / trail2 = +0.13R per trade, ~58 trades/month, positive in both halves of the data. Score 3 was ~breakeven across 28 coins (drawdown up to -96%); Core shorting falling coins lost 13-20%/yr. So: score 4, all 28 coins, 0.5% risk, Core shorts off.",
-  "AGGRO_COINS": "BTC,ETH,SOL,SUI,DOGE,NEAR,INJ,1000PEPE,FLOKI,ZRO,XRP,LINK,AVAX,ADA,LTC,BNB,AAVE,UNI,ARB,OP,APT,DOT,SEI,TIA,WIF,HBAR,TRX,BCH,NCCOGOLD2USD",
+  "AGGRO_COINS": "BTC,ETH,SOL,SUI,DOGE,NEAR,INJ,1000PEPE,FLOKI,ZRO,XRP,LINK,AVAX,ADA,LTC,BNB,AAVE,UNI,ARB,OP,APT,DOT,SEI,TIA,WIF,HBAR,TRX,BCH,NCCOGOLD2USD,NCCOXAG2USD,NCCOXPT2USD",
   "AGGRO_MIN_CONF": 4,
   "AGGRO_MIN_STOP": 0.015,
   "AGGRO_RISK": 0.005,
@@ -18,6 +18,8 @@
   "_why_pause_adds": "Nov 12 2026: pyramiding paused (size 0) until the offline portfolio-concentration test is done; adds would increase correlated same-direction exposure. Entry/exit rules frozen at v26.7 for the forward test.",
   "_why_v26_9": "Nov 12 2026 (candidate, deploy only with Krysie's approval): portfolio replay, 3 yrs, 28 coins, costs split into taker fee 0.05%/side + slippage on entry AND exit + funding 0.01%/8h. Max 6 same-direction trades vs no cap: drawdown about a third smaller at every cost level, return equal or better. At 0.05%/side slippage + funding: 0.5% risk + max6 = +26%/yr, maxDD -32% (1% risk: +38%/yr, -56%). Edge gone at ~0.2%/side slippage, so live fills must be measured. New scoreboard tag v26.9 so v26.7 results stay separate.",
   "AGGRO_MAX_SAME": 6,
+  "AGGRO_MARGIN": "isolated",
+  "_why_v27_5": "Dec 3 2026 (Krysie: add what improves risk): isolated margin per trade (caps a failed stop to that trade's margin; leverage already capped at 1/(1.5x stop) so liquidation sits beyond the stop) + silver/platinum added (same trend rules, ~13 months: gold +22R/25, platinum +4.5R/21, silver +3.8R/26; daily correlation with the crypto bot -0.02). Win-rate exit tweaks tested and rejected: BE at 1R / partial TP at 1-1.5R raise win rate to 42-51% but cut 3-yr profit 24-99%.",
   "AGGRO_BREAK_STOPS": 0,
   "AGGRO_BREAK_WINDOW_H": 12,
   "AGGRO_BREAK_PAUSE_H": 24,
