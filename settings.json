@@ -19,6 +19,7 @@
   "_why_v26_9": "Nov 12 2026 (candidate, deploy only with Krysie's approval): portfolio replay, 3 yrs, 28 coins, costs split into taker fee 0.05%/side + slippage on entry AND exit + funding 0.01%/8h. Max 6 same-direction trades vs no cap: drawdown about a third smaller at every cost level, return equal or better. At 0.05%/side slippage + funding: 0.5% risk + max6 = +26%/yr, maxDD -32% (1% risk: +38%/yr, -56%). Edge gone at ~0.2%/side slippage, so live fills must be measured. New scoreboard tag v26.9 so v26.7 results stay separate.",
   "AGGRO_MAX_SAME": 6,
   "AGGRO_MARGIN": "isolated",
+  "AGGRO_PAPER_COINS": "NCCOXAG2USD,NCCOXPT2USD",
   "_why_v27_5": "Dec 3 2026, isolated margin ONLY (silver/platinum held back for paper research per Krysie's review). Leverage for isolated = 1/(2 x stop) so liquidation is ~1 stop-width past the stop. Check on identical 3-yr trades (1,391 stop-outs): 0 gapped past the stop on 4H, 0 would liquidate before the stop even with 0.3% extra slippage, avg loss 1.13R in both modes; isolated only matters in tail events (flash wick / outage) where it caps a trade at its margin (~2R) instead of unlimited.",
   "AGGRO_BREAK_STOPS": 0,
   "AGGRO_BREAK_WINDOW_H": 12,

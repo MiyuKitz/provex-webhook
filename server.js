@@ -948,6 +948,9 @@ const AGGRO_MIN_CONF = Math.max(1, Math.min(10, Number(process.env.AGGRO_MIN_CON
 const AGGRO_STRATS = (process.env.AGGRO_STRATS || CF_NAMES.join(",")).split(",").map(x => x.trim()).filter(x => CF_NAMES.includes(x));   // strategy menu
 const TF_STOP = { "1h": [0.003, 0.05], "4h": [0.005, 0.10] };
 const AGGRO_COINS = (process.env.AGGRO_COINS || "ZRO,XRP,LINK,AVAX,ADA,OP").split(",").map(c => c.trim().toUpperCase()).filter(Boolean);
+// v27.5 PAPER-ONLY MARKETS: scanned with the exact live rules (4H, score, direction filter, trail2 exit) but NEVER traded.
+// Used to collect forward evidence on new markets (silver, platinum) before they get real orders. Results at /paper.
+const AGGRO_PAPER_COINS = (process.env.AGGRO_PAPER_COINS || "").split(",").map(c => c.trim().toUpperCase()).filter(c => c && !AGGRO_COINS.includes(c));
 const AG_PIV = 3;
 
 // v26.1: candles are cached until the next bar closes (a 4H candle can't change before then) and every
@@ -1544,13 +1547,15 @@ async function paperTick() {
   try {
     const p = readPaper(), have = new Set(p.setups.map(x => `${x.symbol}|${x.t}|${x.side}`));
     const [dMin, dMax] = TF_STOP["4h"];
-    for (const coin of AGGRO_COINS) {
-      const symbol = `${coin}-USDT`;
+    for (const coin of [...AGGRO_COINS, ...AGGRO_PAPER_COINS]) {
+      const symbol = `${coin}-USDT`, paperOnly = AGGRO_PAPER_COINS.includes(coin);
       try {
         const { best, bars } = await cfScan(symbol, "4h", AGGRO_STRATS);
-        if (best && best.score >= AGGRO_MIN_CONF && !have.has(`${symbol}|${best.t}|${best.side}`)) {
+        let dirOk = true;
+        if (paperOnly && best) { const al = await aggroAllow(symbol); dirOk = best.side === "Long" ? al.L : al.S; }   // same direction filter as live
+        if (best && dirOk && best.score >= AGGRO_MIN_CONF && !have.has(`${symbol}|${best.t}|${best.side}`)) {
           const sb = bars.find(x => x.t === best.t);
-          if (sb) p.setups.push({ symbol, t: best.t, side: best.side, score: best.score, stop: best.stop, lvl: best.side === "Short" ? sb.l : sb.h,
+          if (sb) p.setups.push({ symbol, paperOnly, t: best.t, side: best.side, score: best.score, stop: best.stop, lvl: best.side === "Short" ? sb.l : sb.h,
             flow: await flowTag(symbol, best.t, best.side),
             logged: new Date().toISOString(), base: { t: best.t, side: best.side, entry: best.entry, stop: best.stop, d: Math.abs(best.entry - best.stop) / best.entry, exit: "trail2", tf: "4h" }, e1b: null, e1bStatus: "waiting" });
         }
@@ -1583,7 +1588,7 @@ async function paperTick() {
   } catch (err) { console.error("paperTick failed (non-fatal):", err.message); }
 }
 function paperSummary() {
-  const p = readPaper(), S = p.setups;
+  const p = readPaper(), S = p.setups.filter(x => !x.paperOnly), M = p.setups.filter(x => x.paperOnly);   // E1b/combo stay crypto-only, separate from the new-market paper test
   const stat = v => { const n = v.length; if (!n) return { closed: 0 }; const tot = v.reduce((a, b) => a + b, 0);
     return { closed: n, winRatePct: Math.round(v.filter(r => r > 0).length / n * 100), avgR: +(tot / n).toFixed(3), totalR: +tot.toFixed(2) }; };
   const both = S.filter(x => x.baseR != null && (x.e1bR != null || (x.e1bStatus !== "waiting" && x.e1bStatus !== "entered")));
@@ -1596,6 +1601,9 @@ function paperSummary() {
         skipIf1hOpposite: g(x => !x.flow.oppose1h), wouldBeSkipped: g(x => x.flow.oppose1h), strongMomentum4hAvoid: g(x => x.flow.momentum), otherTrades: g(x => !x.flow.momentum) }; })(),
     sameSetupsCompared: { n: both.length, baseTotalR: +both.reduce((a, x) => a + x.baseR, 0).toFixed(2), e1bTotalR: +both.reduce((a, x) => a + (x.e1bR || 0), 0).toFixed(2) },
     e1bOutcomes: { entered: count("entered"), waiting: count("waiting"), skippedStopHitFirst: count("stop hit before confirmation"), skippedNoConfirmation: count("no confirmation in 3 candles"), skippedOther: count("stop distance out of range") + count("lost bars") },
+    newMarketsPaper: (() => { const bySym = {}; for (const x of M.filter(x => x.baseR != null)) (bySym[x.symbol.replace("-USDT", "")] = bySym[x.symbol.replace("-USDT", "")] || []).push(x.baseR);
+      return { note: "Silver/platinum etc: exact live rules, NO orders. Decide after enough closed trades.", markets: AGGRO_PAPER_COINS, setupsSeen: M.length, all: stat(M.filter(x => x.baseR != null).map(x => x.baseR)),
+        bySymbol: Object.fromEntries(Object.entries(bySym).map(([k, v]) => [k, stat(v)])), open: M.filter(x => x.baseR == null).map(x => ({ symbol: x.symbol, side: x.side, signal: new Date(x.t + 14400000).toISOString() })) }; })(),
     last20: S.slice(-20).map(x => ({ symbol: x.symbol, side: x.side, signal: new Date(x.t + 14400000).toISOString(), baseR: x.baseR ?? "open", e1b: x.e1bStatus, e1bR: x.e1bR ?? (x.e1b ? "open" : "-") })) };
 }
 
@@ -1711,7 +1719,7 @@ ${aggroLine}
 
 ${seenLine}
 
-${(() => { const ps = paperSummary(); return `🧪 <b>Paper test (wait for confirmation)</b>: ${ps.setupsSeen} setups │ live rule ${ps.base.closed ? `${ps.base.totalR}R over ${ps.base.closed}` : "0 closed"} vs wait-to-confirm ${ps.e1b.closed ? `${ps.e1b.totalR}R over ${ps.e1b.closed}` : "0 closed"}`; })()}
+${(() => { const nm = paperSummary().newMarketsPaper; return AGGRO_PAPER_COINS.length ? `🥈 <b>Metals paper (no orders)</b>: ${nm.setupsSeen} setups │ ${nm.all.closed ? `${nm.all.totalR}R over ${nm.all.closed} closed (${nm.all.winRatePct}% win)` : "0 closed yet"}\n` : ""; })()}${(() => { const ps = paperSummary(); return `🧪 <b>Paper test (wait for confirmation)</b>: ${ps.setupsSeen} setups │ live rule ${ps.base.closed ? `${ps.base.totalR}R over ${ps.base.closed}` : "0 closed"} vs wait-to-confirm ${ps.e1b.closed ? `${ps.e1b.totalR}R over ${ps.e1b.closed}` : "0 closed"}`; })()}
 
 ${(a.open || []).length || held.length ? "" : "Quiet = no setup passed the rules yet. Not broken, just waiting."}`.trim();
 }
