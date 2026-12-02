@@ -1,7 +1,7 @@
 {
   "_note": "Strategy settings (no secrets). These override the server's env file. Changed by commit; the server picks them up within 2 minutes.",
   "_why_v26_6": "Nov 4 2026, 3-year test on 28 coins: score 4+ / coin 28d trend / stop >= 1.5% / trail2 = +0.13R per trade, ~58 trades/month, positive in both halves of the data. Score 3 was ~breakeven across 28 coins (drawdown up to -96%); Core shorting falling coins lost 13-20%/yr. So: score 4, all 28 coins, 0.5% risk, Core shorts off.",
-  "AGGRO_COINS": "BTC,ETH,SOL,SUI,DOGE,NEAR,INJ,1000PEPE,FLOKI,ZRO,XRP,LINK,AVAX,ADA,LTC,BNB,AAVE,UNI,ARB,OP,APT,DOT,SEI,TIA,WIF,HBAR,TRX,BCH",
+  "AGGRO_COINS": "BTC,ETH,SOL,SUI,DOGE,NEAR,INJ,1000PEPE,FLOKI,ZRO,XRP,LINK,AVAX,ADA,LTC,BNB,AAVE,UNI,ARB,OP,APT,DOT,SEI,TIA,WIF,HBAR,TRX,BCH,NCCOGOLD2USD",
   "AGGRO_MIN_CONF": 4,
   "AGGRO_MIN_STOP": 0.015,
   "AGGRO_RISK": 0.005,
