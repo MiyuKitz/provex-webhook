@@ -38,7 +38,7 @@ const BINGX_API_SECRET = process.env.BINGX_API_SECRET;
 const BINGX_BASE_URL   = process.env.BINGX_BASE_URL || "https://open-api-vst.bingx.com";   // VST demo by default
 const IS_LIVE = !BINGX_BASE_URL.includes("vst");
 const DATA_DIR = process.env.DATA_DIR || __dirname;
-const SERVER_VERSION = "v27.5";
+const SERVER_VERSION = "v27.6";
 
 // v25.1 — one codebase, two deployments. The demo service keeps the defaults.
 // A second Railway service runs the REAL-money "Aggro only" copy with:
@@ -1177,11 +1177,18 @@ async function agEnter(a, symbol, sig, pos) {
   }
   // v27.5 ISOLATED MARGIN: each trade only risks its own margin, so a stop that fails to fill (gap, outage) can't drain
   // the shared wallet. Leverage is already capped at 1/(1.5 x stop distance), so liquidation sits beyond the stop.
+  // v27.6: read the mode back from BingX so the card shows what the trade REALLY uses (Dec 3-4: TIA/UNI/ARB/APT stayed cross).
+  let marginMode = "cross", marginWhy = "";
   if (AGGRO_ISOLATED) {
     try {
       const mr = await bingxRequest("POST", "/openApi/swap/v2/trade/marginType", { symbol, marginType: "ISOLATED" }, AG_ACCT);
-      if (mr?.code !== 0 && !/same|already|no need|not modified/i.test(mr?.msg || "")) console.log(`Aggro ${symbol}: could not set isolated margin (${JSON.stringify(mr).slice(0, 150)}), trading with current mode`);
-    } catch (e) { console.log(`Aggro ${symbol}: isolated margin call failed (${e.message}), trading with current mode`); }
+      if (mr?.code !== 0 && !/same|already|no need|not modified/i.test(mr?.msg || "")) { marginWhy = String(mr?.msg || mr?.code || "refused").slice(0, 90); console.log(`Aggro ${symbol}: could not set isolated margin (${JSON.stringify(mr).slice(0, 150)}), trading with current mode`); }
+    } catch (e) { marginWhy = String(e.message).slice(0, 90); console.log(`Aggro ${symbol}: isolated margin call failed (${e.message}), trading with current mode`); }
+    try {
+      const q = await bingxRequest("GET", "/openApi/swap/v2/trade/marginType", { symbol }, AG_ACCT);
+      const m = String(q?.data?.marginType || "").toUpperCase();
+      marginMode = m ? (m.startsWith("ISO") ? "isolated" : "cross") : (marginWhy ? "cross" : "isolated");
+    } catch { marginMode = marginWhy ? "cross" : "isolated"; }
   }
   await bingxRequest("POST", "/openApi/swap/v2/trade/leverage", { symbol, side: leg, leverage: lev }, AG_ACCT);
   // v27.2: maker (post-only) first, market for whatever is left
@@ -1220,7 +1227,7 @@ async function agEnter(a, symbol, sig, pos) {
   const tp1Qty = trail2 ? 0 : Number((filled * 0.4).toFixed(prec)), tp1 = fillPx + sgn * R;
   const tp = tp1Qty > 0 ? await agOrder({ symbol, side: exitSide, positionSide: leg, type: "TAKE_PROFIT_MARKET", quantity: tp1Qty, stopPrice: +tp1.toPrecision(6), workingType: "MARK_PRICE" }) : { ok: false };
   const t = { symbol, side, leg, entry: fillPx, stop: sig.stop, R, qty: filled, tp1, tp1Qty, stopId: stop.ok ? stop.id : null, tp1Id: tp.ok ? tp.id : null,
-              part: false, exit: trail2 ? "trail2" : "tp1", trail: false, canAdd: true, riskVST: +(filled * R).toFixed(2), lev, d, makerPct, openedAt: Date.now(), signalT: sig.t, tf: sig.tf || "1h", score: sig.score, agree: sig.agree };
+              part: false, exit: trail2 ? "trail2" : "tp1", trail: false, canAdd: true, riskVST: +(filled * R).toFixed(2), lev, d, makerPct, marginMode, marginWhy, openedAt: Date.now(), signalT: sig.t, tf: sig.tf || "1h", score: sig.score, agree: sig.agree };
   a.open = a.open || []; a.open.push(t); writeAggro(a);
   const tfU = (sig.tf || "1h").toUpperCase();
   await sendTelegram(`📊 <b>Trade Setup 🎰 AGGRO</b> (demo)
@@ -1240,7 +1247,7 @@ ${trail2 ? `<b>Breakeven:</b> at +${AGGRO_BE_R}R ($${agFmt(fillPx + sgn * AGGRO_
 ${AGGRO_STRATS.map(n => `${sig.agree.includes(n) ? "✅" : "▫️"} ${CF_LABEL[n]}${sig.triggers.includes(n) ? " ← trigger" : ""}`).join("\n")}
 ${sig.withTrend ? "✅" : "▫️"} With the 4H trend
 
-<b>Size:</b> ${filled} ${coin} (≈ ${agFmt(+(filled * px).toFixed(0))} VST) │ <b>Margin:</b> ≈ ${agFmt(+(filled * px / lev).toFixed(0))} VST │ risk ≈ ${agFmt(+(filled * R).toFixed(0))} VST
+<b>Size:</b> ${filled} ${coin} (≈ ${agFmt(+(filled * px).toFixed(0))} VST) │ <b>Margin:</b> ≈ ${agFmt(+(filled * px / lev).toFixed(0))} VST ${marginMode === "isolated" ? "(isolated 🛡️)" : AGGRO_ISOLATED ? `(⚠️ still cross${marginWhy ? ": " + marginWhy : ""})` : "(cross)"} │ risk ≈ ${agFmt(+(filled * R).toFixed(0))} VST
 <b>Aggro balance:</b> ${agFmt(+a.balance.toFixed(0))} VST │ ${+(AGGRO_RISK * 100).toFixed(2)}% at risk per trade
 ${stop.ok ? "✅ Stop placed" : "❌ Stop NOT placed, check BingX"}${trail2 ? "" : ` │ ${tp.ok ? "✅ TP1 placed" : "❌ TP1 not placed"}`}`);
 }
