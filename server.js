@@ -38,7 +38,7 @@ const BINGX_API_SECRET = process.env.BINGX_API_SECRET;
 const BINGX_BASE_URL   = process.env.BINGX_BASE_URL || "https://open-api-vst.bingx.com";   // VST demo by default
 const IS_LIVE = !BINGX_BASE_URL.includes("vst");
 const DATA_DIR = process.env.DATA_DIR || __dirname;
-const SERVER_VERSION = "v27.5";
+const SERVER_VERSION = "v27.7";
 
 // v25.1 — one codebase, two deployments. The demo service keeps the defaults.
 // A second Railway service runs the REAL-money "Aggro only" copy with:
@@ -1619,6 +1619,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (req.method === "GET" && pathname === "/shadow") return json(shadowSummary());
   if (req.method === "GET" && pathname === "/paper") return json(paperSummary());   // v26.9 paper test E1b
+  if (req.method === "GET" && pathname === "/observer") return json(observer.summary());   // v27.7 multi-timeframe observer (paper)
   if (req.method === "GET" && pathname === "/checkin") { const msg = await buildCheckin(); if (urlObj.searchParams.get("send") === "1") await sendTelegram(msg); return json({ preview: msg.replace(/<[^>]+>/g, "") }); }   // v26.4
   if (req.method === "GET" && pathname === "/safety") {   // v26.9: every open position and the stop(s) covering it
     const out = [];
@@ -1667,6 +1668,9 @@ if (CORE_ON) {
 setInterval(aggroTick, 5 * 60 * 1000);
 setTimeout(aggroTick, 4 * 60 * 1000);
 setInterval(paperTick, 5 * 60 * 1000);   // v26.9 paper test, no orders
+// v27.7 multi-timeframe observer: paper only, both sides, no orders (see observer.js)
+const observer = require("./observer").makeObserver({ dataDir: DATA_DIR, getKlines: agKlines });
+setInterval(() => observer.tick(AGGRO_COINS).catch(e => console.error("observer tick (non-fatal):", e.message)), 5 * 60 * 1000);
 setTimeout(paperTick, 7 * 60 * 1000);
 if (SHADOW_ON) {
   setInterval(shadowTick, 5 * 60 * 1000);
@@ -1719,7 +1723,8 @@ ${aggroLine}
 
 ${seenLine}
 
-${(() => { const nm = paperSummary().newMarketsPaper; return AGGRO_PAPER_COINS.length ? `🥈 <b>Metals paper (no orders)</b>: ${nm.setupsSeen} setups │ ${nm.all.closed ? `${nm.all.totalR}R over ${nm.all.closed} closed (${nm.all.winRatePct}% win)` : "0 closed yet"}\n` : ""; })()}${(() => { const ps = paperSummary(); return `🧪 <b>Paper test (wait for confirmation)</b>: ${ps.setupsSeen} setups │ live rule ${ps.base.closed ? `${ps.base.totalR}R over ${ps.base.closed}` : "0 closed"} vs wait-to-confirm ${ps.e1b.closed ? `${ps.e1b.totalR}R over ${ps.e1b.closed}` : "0 closed"}`; })()}
+${(() => { try { const ob = observer.summary(), p = ob.byPattern || {}, f = k => p[k]?.closed ? `${p[k].totalR_trail}R/${p[k].closed}` : "0 closed";
+  return `👁️ <b>Observer (both sides, no orders)</b>: ${ob.setupsSeen} setups │ pullback ${f("pullback")} │ early reversal ${f("earlyReversal")}\n`; } catch { return ""; } })()}${(() => { const nm = paperSummary().newMarketsPaper; return AGGRO_PAPER_COINS.length ? `🥈 <b>Metals paper (no orders)</b>: ${nm.setupsSeen} setups │ ${nm.all.closed ? `${nm.all.totalR}R over ${nm.all.closed} closed (${nm.all.winRatePct}% win)` : "0 closed yet"}\n` : ""; })()}${(() => { const ps = paperSummary(); return `🧪 <b>Paper test (wait for confirmation)</b>: ${ps.setupsSeen} setups │ live rule ${ps.base.closed ? `${ps.base.totalR}R over ${ps.base.closed}` : "0 closed"} vs wait-to-confirm ${ps.e1b.closed ? `${ps.e1b.totalR}R over ${ps.e1b.closed}` : "0 closed"}`; })()}
 
 ${(a.open || []).length || held.length ? "" : "Quiet = no setup passed the rules yet. Not broken, just waiting."}`.trim();
 }
