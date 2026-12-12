@@ -1,6 +1,6 @@
 //@version=6
 // ============================================================================
-//  TWO-SPEED FLOW  v2.2.1  (Next-Trade Scout HUD, Auto HTF, signal age, Trade History panel)
+//  TWO-SPEED FLOW  v2.3  (Clean Pro display, Next-Trade Scout HUD, Auto HTF, signal age, Trade History panel)
 //  Rebuilt to match the settings, defaults, chart objects and HUD layout of the
 //  reference order-flow indicator, from its public description, settings
 //  screens and chart screenshots. Same inputs, same defaults, same HUD rows.
@@ -214,6 +214,9 @@ g18 = "=== CHART CLEANUP (extra) ==="
 zoneTxt    = input.string("Tiny", "Box / Zone Text", options = ["Tiny", "Hidden"], group = g18)
 sigSizeIn  = input.string("Tiny", "Signal Label Size", options = ["Tiny", "Small", "Normal"], group = g18)
 hideHtfBox = input.bool(true, "Hide Session Boxes on 1H and Above", tooltip = "Boxes still drive signals, they just aren't drawn. Keeps higher timeframes readable.", group = g18)
+dispStyle  = input.string("Clean Pro", "Display Style", options = ["Clean Pro", "Classic"], tooltip = "Clean Pro: soft TradingView-style colors, small text-only signals (TAKE only), faint zones/liquidity lines, only the latest signals kept. Classic: the original boxed labels.", group = g18)
+proWA      = input.bool(false, "Clean Pro: also show WAIT / AVOID (as small dots)", group = g18)
+proKeep    = input.int(12, "Clean Pro: signals kept on chart", minval = 3, maxval = 150, group = g18)
 pocW       = input.int(1, "POC Line Width", minval = 1, maxval = 4, group = g18)
 sigT       = input.int(55, "Signal Label Transparency %", minval = 0, maxval = 95, group = g18)
 oldCase    = input.bool(true, "Old / Resolved Signals in Normal Case", tooltip = "Only the live signal stays in CAPS. Filled, failed or older signals show as Buy [Take], Sell [Wait]…", group = g18)
@@ -251,6 +254,10 @@ tgtFont  = f_size(tgtFontIn)
 nodeSz   = f_size(nodeSzIn)
 hudSz    = f_size(hudSzIn)
 sigSz    = f_size(sigSizeIn)
+pro      = dispStyle == "Clean Pro"
+pBuy     = #26a69a      // muted TradingView teal / red for Clean Pro
+pSell    = #ef5350
+pGray    = #787b86
 boxTxtOn = zoneTxt != "Hidden"
 boxVis   = not (hideHtfBox and timeframe.in_seconds() >= 3600)
 f_t(string x) => boxTxtOn ? x : ""
@@ -446,8 +453,8 @@ if not swHiDone and not na(swHi)
         structTrend := 1
         if (bullChoch and showChoch) or (not bullChoch and showBos)
             if extendLvls
-                line.new(swHiBar, swHi, bar_index, swHi, color = cBullLine, style = line.style_dashed, width = 1)
-            label.new(bar_index, swHi, bullChoch ? "CHoCH ↑" : "BOS ↑", style = label.style_label_center, color = cBullLbl, textcolor = cLblTxt, size = size.tiny)
+                line.new(swHiBar, swHi, bar_index, swHi, color = pro ? color.new(pBuy, 65) : cBullLine, style = pro ? line.style_dotted : line.style_dashed, width = 1)
+            label.new(bar_index, swHi, bullChoch ? "CHoCH ↑" : "BOS ↑", style = pro ? label.style_none : label.style_label_center, color = pro ? color.new(color.black, 100) : cBullLbl, textcolor = pro ? color.new(pBuy, 25) : cLblTxt, size = size.tiny)
 if not swLoDone and not na(swLo)
     if (breakMode == "Candle Close" ? close < swLo : low < swLo)
         swLoDone := true
@@ -456,8 +463,8 @@ if not swLoDone and not na(swLo)
         structTrend := -1
         if (bearChoch and showChoch) or (not bearChoch and showBos)
             if extendLvls
-                line.new(swLoBar, swLo, bar_index, swLo, color = cBearLine, style = line.style_dashed, width = 1)
-            label.new(bar_index, swLo, bearChoch ? "CHoCH ↓" : "BOS ↓", style = label.style_label_center, color = cBearLbl, textcolor = cLblTxt, size = size.tiny)
+                line.new(swLoBar, swLo, bar_index, swLo, color = pro ? color.new(pSell, 65) : cBearLine, style = pro ? line.style_dotted : line.style_dashed, width = 1)
+            label.new(bar_index, swLo, bearChoch ? "CHoCH ↓" : "BOS ↓", style = pro ? label.style_none : label.style_label_center, color = pro ? color.new(color.black, 100) : cBearLbl, textcolor = pro ? color.new(pSell, 25) : cLblTxt, size = size.tiny)
 
 // ═════════════════════════════ ZONES (OB / FVG / MITIGATION) ═════════════════════════════
 f_trim(array<Zone> zs, int mx) =>
@@ -496,7 +503,7 @@ f_update(array<Zone> zs, bool isFvg, bool makeMit) =>
             bool tapped = bar_index > z.born and (z.dir == 1 ? (low <= z.top and close >= z.bot) : (high >= z.bot and close <= z.top))
             if (dead and bar_index > z.born) or (purgeSMC and tapped)
                 if dead and makeMit and showMit
-                    mb = box.new(z.born, z.top, bar_index + liqExt, z.bot, border_color = color.new(#787b86, 30), border_style = mitStyle, bgcolor = cMit, text = f_t("MITIGATION"), text_size = size.tiny, text_color = color.new(#b2b5be, mitTxtT), text_halign = text.align_right, text_valign = text.align_center)
+                    mb = box.new(z.born, z.top, bar_index + liqExt, z.bot, border_color = color.new(#787b86, pro ? 80 : 30), border_style = mitStyle, bgcolor = cMit, text = f_t("MITIGATION"), text_size = size.tiny, text_color = color.new(#b2b5be, mitTxtT), text_halign = text.align_right, text_valign = text.align_center)
                     array.push(mits, Zone.new(mb, z.top, z.bot, -z.dir, bar_index, "Mitigation Block"))
                 if purgeSMC
                     box.delete(z.bx)
@@ -514,7 +521,7 @@ if bullBreak and showOB
             k0 := k
             break
     if k0 > 0 and close - high[k0] >= obMinDisp * atr14
-        b = box.new(bar_index - k0, high[k0], bar_index + liqExt, low[k0], border_color = cBullLbl, border_width = obWidth, border_style = obStyle, bgcolor = cBullOB, text = f_t("BULL OB"), text_size = size.tiny, text_color = color.new(#b2b5be, obTxtT), text_halign = text.align_right, text_valign = text.align_center)
+        b = box.new(bar_index - k0, high[k0], bar_index + liqExt, low[k0], border_color = pro ? color.new(pBuy, 72) : cBullLbl, border_width = obWidth, border_style = obStyle, bgcolor = pro ? color.new(pBuy, 94) : cBullOB, text = f_t("BULL OB"), text_size = size.tiny, text_color = color.new(#b2b5be, obTxtT), text_halign = text.align_right, text_valign = text.align_center)
         array.push(obs, Zone.new(b, high[k0], low[k0], 1, bar_index, "Order Block"))
 if bearBreak and showOB
     int k1 = -1
@@ -523,17 +530,17 @@ if bearBreak and showOB
             k1 := k
             break
     if k1 > 0 and low[k1] - close >= obMinDisp * atr14
-        b = box.new(bar_index - k1, high[k1], bar_index + liqExt, low[k1], border_color = cBearLbl, border_width = obWidth, border_style = obStyle, bgcolor = cBearOB, text = f_t("BEAR OB"), text_size = size.tiny, text_color = color.new(#b2b5be, obTxtT), text_halign = text.align_right, text_valign = text.align_center)
+        b = box.new(bar_index - k1, high[k1], bar_index + liqExt, low[k1], border_color = pro ? color.new(pSell, 72) : cBearLbl, border_width = obWidth, border_style = obStyle, bgcolor = pro ? color.new(pSell, 94) : cBearOB, text = f_t("BEAR OB"), text_size = size.tiny, text_color = color.new(#b2b5be, obTxtT), text_halign = text.align_right, text_valign = text.align_center)
         array.push(obs, Zone.new(b, high[k1], low[k1], -1, bar_index, "Order Block"))
 f_trim(obs, obMax * 2)
 
 bullGap = low > high[2] and (low - high[2]) >= fvgMinAtr * atr14
 bearGap = high < low[2] and (low[2] - high) >= fvgMinAtr * atr14
 if showFVG and bullGap
-    b = box.new(bar_index - 2, low, bar_index + liqExt, high[2], border_color = color.new(cBullLbl, 60), border_style = fvgStyle, bgcolor = cBullFVG, text = f_t("VOID (FVG)"), text_size = size.tiny, text_color = color.new(#b2b5be, fvgTxtT), text_halign = text.align_right, text_valign = text.align_center)
+    b = box.new(bar_index - 2, low, bar_index + liqExt, high[2], border_color = color.new(pro ? pBuy : cBullLbl, pro ? 85 : 60), border_style = fvgStyle, bgcolor = cBullFVG, text = f_t("VOID (FVG)"), text_size = size.tiny, text_color = color.new(#b2b5be, fvgTxtT), text_halign = text.align_right, text_valign = text.align_center)
     array.push(fvgs, Zone.new(b, low, high[2], 1, bar_index, "Fair Value Gap (FVG)"))
 if showFVG and bearGap
-    b = box.new(bar_index - 2, low[2], bar_index + liqExt, high, border_color = color.new(cBearLbl, 60), border_style = fvgStyle, bgcolor = cBearFVG, text = f_t("VOID (FVG)"), text_size = size.tiny, text_color = color.new(#b2b5be, fvgTxtT), text_halign = text.align_right, text_valign = text.align_center)
+    b = box.new(bar_index - 2, low[2], bar_index + liqExt, high, border_color = color.new(pro ? pSell : cBearLbl, pro ? 85 : 60), border_style = fvgStyle, bgcolor = cBearFVG, text = f_t("VOID (FVG)"), text_size = size.tiny, text_color = color.new(#b2b5be, fvgTxtT), text_halign = text.align_right, text_valign = text.align_center)
     array.push(fvgs, Zone.new(b, low[2], high, -1, bar_index, "Fair Value Gap (FVG)"))
 f_trim(fvgs, fvgMax * 2)
 
@@ -569,7 +576,7 @@ f_addPool(float lvl, int dir, int x1, bool major, bool htf, float wTop, float wB
             bot = useWick ? math.min(wTop, wBot) : dir == 1 ? lvl - h : lvl
             txt = (htf ? "HTF " : "") + (dir == 1 ? "BSL" : "SSL") + (htf ? " [" + htfName + "]" : major ? " [MAJOR]" : "")
             showTxt = htf or major or minorTxt
-            bx = box.new(x1, top, bar_index + liqExt, bot, border_color = color.new(col, math.min(100, poolT - 20)), bgcolor = color.new(col, poolT), text = f_t(showTxt ? txt : ""), text_size = size.tiny, text_color = color.new(color.white, 15), text_halign = text.align_right, text_valign = text.align_center)
+            bx = box.new(x1, top, bar_index + liqExt, bot, border_color = color.new(col, pro ? math.max(poolT, 85) : math.min(100, poolT - 20)), bgcolor = color.new(col, pro ? math.max(poolT, 92) : poolT), text = f_t(showTxt ? txt : ""), text_size = size.tiny, text_color = pro ? color.new(pGray, 25) : color.new(color.white, 15), text_halign = text.align_right, text_valign = text.align_center)
             array.push(pools, Pool.new(bx, lvl, dir, t, major, htf))
             if array.size(pools) > 60
                 old = array.shift(pools)
@@ -1091,7 +1098,22 @@ f_tc(string t) =>
     str.replace_all(r, "AVOID", "Avoid")
 var label liveSig = na
 label newSig = na
-if showSig and not classic
+var array<label> proSigs = array.new<label>()
+if showSig and not classic and pro
+    // Clean Pro: TAKE only, text-on-tint, newest proKeep kept; WAIT/AVOID optional as faint dots
+    if takeL
+        newSig := label.new(bar_index, low, recL ? "Buy ↺" : "Buy", yloc = yloc.belowbar, style = label.style_label_up, color = color.new(pBuy, 82), textcolor = pBuy, size = size.tiny)
+    if takeS
+        newSig := label.new(bar_index, high, recS ? "Sell ↺" : "Sell", yloc = yloc.abovebar, style = label.style_label_down, color = color.new(pSell, 82), textcolor = pSell, size = size.tiny)
+    if proWA and na(newSig) and (waitL or avoidL)
+        newSig := label.new(bar_index, low, "", yloc = yloc.belowbar, style = label.style_circle, color = color.new(waitL ? cWait : pGray, 55), size = size.tiny)
+    if proWA and na(newSig) and (waitS or avoidS)
+        newSig := label.new(bar_index, high, "", yloc = yloc.abovebar, style = label.style_circle, color = color.new(waitS ? cWait : pGray, 55), size = size.tiny)
+    if not na(newSig)
+        array.push(proSigs, newSig)
+        if array.size(proSigs) > proKeep
+            label.delete(array.shift(proSigs))
+if showSig and not classic and not pro
     if takeL
         newSig := label.new(bar_index, low, recL ? "BUY [RETEST TAKE]" : "BUY [TAKE]", yloc = yloc.belowbar, style = label.style_label_up, color = color.new(recL ? cBuyRet : cBuyTake, sigT), textcolor = cLblTxt, size = sigSz)
     if takeS
