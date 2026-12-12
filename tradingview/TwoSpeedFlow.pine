@@ -1,6 +1,6 @@
 //@version=6
 // ============================================================================
-//  TWO-SPEED FLOW  v2.3.2  (Clean Pro display, Next-Trade Scout HUD, Auto HTF, signal age, Trade History panel)
+//  TWO-SPEED FLOW  v2.3.3  (Clean Pro display, Next-Trade Scout HUD, Auto HTF, signal age, Trade History panel)
 //  Rebuilt to match the settings, defaults, chart objects and HUD layout of the
 //  reference order-flow indicator, from its public description, settings
 //  screens and chart screenshots. Same inputs, same defaults, same HUD rows.
@@ -208,7 +208,9 @@ hudOn   = input.bool(true, "Display Telemetry HUD", group = g17)
 hudMode = input.string("AI Trade Assistant", "HUD Mode", options = ["AI Trade Assistant", "Mobile Assistant", "Slim Telemetry", "Full Telemetry"], group = g17)
 hudPos  = input.string("Top Right", "HUD Position", options = ["Top Right", "Top Left", "Bottom Right", "Bottom Left"], group = g17)
 hudSzIn = input.string("Small", "HUD Size", options = ["Tiny", "Small", "Normal"], group = g17)
-hudBgT  = input.int(15, "Dashboard Background Transparency (%)", minval = 0, maxval = 100, group = g17)
+hudBgT  = input.int(15, "Dashboard Background Transparency (%)", minval = 0, maxval = 100, tooltip = "0 = solid, 100 = fully see-through.", group = g17)
+hudLineT = input.int(0, "Dashboard Grid & Border Transparency (%)", minval = 0, maxval = 100, group = g17)
+hudTxtT  = input.int(0, "Dashboard Text Transparency (%)", minval = 0, maxval = 90, group = g17)
 
 g18 = "=== CHART CLEANUP (extra) ==="
 zoneTxt    = input.string("Tiny", "Box / Zone Text", options = ["Tiny", "Hidden"], group = g18)
@@ -1359,14 +1361,14 @@ var label scSellLb = na
 
 // ═════════════════════════════ TELEMETRY & AI SYNTHESIS HUD ═════════════════════════════
 hudP = hudPos == "Top Right" ? position.top_right : hudPos == "Top Left" ? position.top_left : hudPos == "Bottom Right" ? position.bottom_right : position.bottom_left
-var table hud = table.new(hudP, 8, 12, bgcolor = color.new(#1e2433, hudBgT), border_color = color.new(#2a2e39, 0), border_width = 1, frame_color = color.new(#2a2e39, 0), frame_width = 1)
+var table hud = table.new(hudP, 8, 12, bgcolor = color.new(#1e2433, hudBgT), border_color = color.new(#2a2e39, hudLineT), border_width = 1, frame_color = color.new(#2a2e39, hudLineT), frame_width = 1)
 
 cTeal  = #26c6da
 cPink  = #ff5a6e
 cWhite = #e0e3eb
 cGray  = #9598a1
 f_cell(int c, int r, string t, color tc) =>
-    table.cell(hud, c, r, t, text_color = tc, text_size = hudSz, text_halign = text.align_left, bgcolor = color.new(#1e2433, hudBgT))
+    table.cell(hud, c, r, t, text_color = color.new(tc, hudTxtT), text_size = hudSz, text_halign = text.align_left, bgcolor = color.new(#1e2433, hudBgT))
 
 if barstate.islast and hudOn
     table.clear(hud, 0, 0, 7, 11)
