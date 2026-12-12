@@ -1,6 +1,6 @@
 //@version=6
 // ============================================================================
-//  TWO-SPEED FLOW  v2.3.1  (Clean Pro display, Next-Trade Scout HUD, Auto HTF, signal age, Trade History panel)
+//  TWO-SPEED FLOW  v2.3.2  (Clean Pro display, Next-Trade Scout HUD, Auto HTF, signal age, Trade History panel)
 //  Rebuilt to match the settings, defaults, chart objects and HUD layout of the
 //  reference order-flow indicator, from its public description, settings
 //  screens and chart screenshots. Same inputs, same defaults, same HUD rows.
@@ -944,6 +944,20 @@ var array<float>  hR     = array.new<float>()
 var int   hCnt  = 0
 var int   hWins = 0
 var float hSumR = 0.0
+// v2.3.2 deeper stats (all trades on the loaded chart)
+var float hGW = 0.0
+var float hGL = 0.0
+var float hCum = 0.0
+var float hPeak = 0.0
+var float hMaxDD = 0.0
+var int   hStreak = 0
+var int   hMaxStreak = 0
+var int   hLongN = 0
+var float hLongR = 0.0
+var int   hShortN = 0
+var float hShortR = 0.0
+var float hBest = na
+var float hWorst = na
 
 // ═════════════════════════════ TRADE MANAGEMENT ═════════════════════════════
 float exitPx = na
@@ -1020,6 +1034,21 @@ if not na(exitPx)
     hCnt += 1
     hWins += rR > 0.05 ? 1 : 0
     hSumR += rR
+    hGW += rR > 0 ? rR : 0.0
+    hGL += rR < 0 ? -rR : 0.0
+    hCum += rR
+    hPeak := math.max(hPeak, hCum)
+    hMaxDD := math.max(hMaxDD, hPeak - hCum)
+    hStreak := rR < -0.05 ? hStreak + 1 : rR > 0.05 ? 0 : hStreak
+    hMaxStreak := math.max(hMaxStreak, hStreak)
+    if tDir == 1
+        hLongN += 1
+        hLongR += rR
+    else
+        hShortN += 1
+        hShortR += rR
+    hBest := na(hBest) ? rR : math.max(hBest, rR)
+    hWorst := na(hWorst) ? rR : math.min(hWorst, rR)
     for l in tLines
         if keepHist
             line.set_color(l, color.new(#787b86, histT))
@@ -1487,7 +1516,7 @@ if barstate.islast
 
 // ═════════════════════════════ TRADE HISTORY PANEL ═════════════════════════════
 histP = histPos == "Top Right" ? position.top_right : histPos == "Top Left" ? position.top_left : histPos == "Bottom Right" ? position.bottom_right : histPos == "Middle Left" ? position.middle_left : histPos == "Middle Right" ? position.middle_right : position.bottom_left
-var table ht = table.new(histP, 8, 28, bgcolor = color.new(#1e2433, histBgT), border_color = color.new(#2a2e39, histLineT), border_width = 1, frame_color = color.new(#2a2e39, histLineT), frame_width = 1)
+var table ht = table.new(histP, 8, 30, bgcolor = color.new(#1e2433, histBgT), border_color = color.new(#2a2e39, histLineT), border_width = 1, frame_color = color.new(#2a2e39, histLineT), frame_width = 1)
 hTz = histTz == "Exchange" ? syminfo.timezone : histTz
 // dd/mm HH:mm this year, dd/mm/yy HH:mm for older years
 f_hDate(int t) => na(t) ? "-" : year(t, hTz) == year(timenow, hTz) ? str.format_time(t, "dd/MM HH:mm", hTz) : str.format_time(t, "dd/MM/yy HH:mm", hTz)
@@ -1508,7 +1537,7 @@ f_hR(float r) => (r >= 0 ? "+" : "") + str.tostring(r, "#.##") + "R"
 var array<line>  pickLn = array.new<line>()
 var array<label> pickLb = array.new<label>()
 if barstate.islast
-    table.clear(ht, 0, 0, 7, 27)
+    table.clear(ht, 0, 0, 7, 29)
     for l in pickLn
         line.delete(l)
     for lb in pickLb
@@ -1530,8 +1559,18 @@ if barstate.islast
         f_hCell(7, 0, hTz, cGray, hz, bg0)
         hdr = array.from("#", "Date", "Side", "Setup", "Entry → Exit", "TP1 2 3", "Closed by", "Result")
         for c = 0 to 7
-            f_hCell(c, 1, array.get(hdr, c), cGray, hz, bg0)
-        int row = 2
+            f_hCell(c, 2, array.get(hdr, c), cGray, hz, bg0)
+        // stats row: profit factor, worst dip, losing streak, long / short split, best / worst
+        pf = hGL > 0 ? hGW / hGL : na
+        f_hCell(0, 1, "📊", #ffa726, hz, bg0)
+        f_hCell(1, 1, "PF " + (na(pf) ? "–" : str.tostring(pf, "#.##")), na(pf) ? cGray : pf >= 1.2 ? cTeal : pf >= 1 ? cWait : cPink, hz, bg0)
+        f_hCell(2, 1, "Max dip −" + str.tostring(hMaxDD, "#.#") + "R", cPink, hz, bg0)
+        f_hCell(3, 1, "Worst streak " + str.tostring(hMaxStreak) + " losses", cGray, hz, bg0)
+        f_hCell(4, 1, "▲ " + str.tostring(hLongN) + " · " + f_hR(hLongR), hLongR >= 0 ? cTeal : cPink, hz, bg0)
+        f_hCell(5, 1, "▼ " + str.tostring(hShortN) + " · " + f_hR(hShortR), hShortR >= 0 ? cTeal : cPink, hz, bg0)
+        f_hCell(6, 1, "Best " + (na(hBest) ? "–" : f_hR(hBest)), cTeal, hz, bg0)
+        f_hCell(7, 1, "Worst " + (na(hWorst) ? "–" : f_hR(hWorst)), cPink, hz, bg0)
+        int row = 3
         if histOpen and tDir != 0
             liveR = (close - tEntry) / tRisk * tDir
             f_hCell(0, row, "▶", #ffa726, hz, bg0)
