@@ -98,7 +98,7 @@ function makeObserver({ dataDir, getKlines }) {
           break;   // one direction per candle
         }
       } catch (err) { console.error(`observer ${symbol} (non-fatal):`, err.message); }
-      await new Promise(r => setTimeout(r, 120));
+      if (!process.env.OBS_FAST) await new Promise(r => setTimeout(r, 120));
     }
     o.setups = o.setups.slice(-6000);
     write(o);
