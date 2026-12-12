@@ -1,6 +1,6 @@
 //@version=6
 // ============================================================================
-//  TWO-SPEED FLOW  v2.3  (Clean Pro display, Next-Trade Scout HUD, Auto HTF, signal age, Trade History panel)
+//  TWO-SPEED FLOW  v2.3.1  (Clean Pro display, Next-Trade Scout HUD, Auto HTF, signal age, Trade History panel)
 //  Rebuilt to match the settings, defaults, chart objects and HUD layout of the
 //  reference order-flow indicator, from its public description, settings
 //  screens and chart screenshots. Same inputs, same defaults, same HUD rows.
@@ -231,6 +231,9 @@ histPos   = input.string("Bottom Left", "Panel Position", options = ["Top Right"
 histSzIn  = input.string("Tiny", "Panel Text Size", options = ["Tiny", "Small", "Normal"], group = g19)
 histOpen  = input.bool(true, "Show the Open Trade on Top", group = g19)
 histTz    = input.string("America/New_York", "Time Zone for Dates", options = ["America/New_York", "UTC", "Australia/Melbourne", "Asia/Ho_Chi_Minh", "Exchange"], tooltip = "Pick the same time zone as your chart (shown bottom-right in TradingView, e.g. UTC-5 = America/New_York) so the dates match the candles.", group = g19)
+histBgT   = input.int(15, "Panel Background Transparency (%)", minval = 0, maxval = 100, tooltip = "0 = solid, 100 = fully see-through (candles show behind the table).", group = g19)
+histLineT = input.int(0, "Panel Grid & Border Transparency (%)", minval = 0, maxval = 100, group = g19)
+histTxtT  = input.int(0, "Panel Text Transparency (%)", minval = 0, maxval = 90, group = g19)
 histPick  = input.int(0, "Show Trade # on Chart (0 = off)", minval = 0, maxval = 25, tooltip = "Type the # from the history panel: that trade's entry, stop, TP1/TP2/TP3 and exit are redrawn on the chart. Use Alt+G (Go to date) with the panel's date to jump there.", group = g19)
 
 // ═════════════════════════════ PRESETS (effective values) ═════════════════════════════
@@ -1484,7 +1487,7 @@ if barstate.islast
 
 // ═════════════════════════════ TRADE HISTORY PANEL ═════════════════════════════
 histP = histPos == "Top Right" ? position.top_right : histPos == "Top Left" ? position.top_left : histPos == "Bottom Right" ? position.bottom_right : histPos == "Middle Left" ? position.middle_left : histPos == "Middle Right" ? position.middle_right : position.bottom_left
-var table ht = table.new(histP, 8, 28, bgcolor = color.new(#1e2433, hudBgT), border_color = color.new(#2a2e39, 0), border_width = 1, frame_color = color.new(#2a2e39, 0), frame_width = 1)
+var table ht = table.new(histP, 8, 28, bgcolor = color.new(#1e2433, histBgT), border_color = color.new(#2a2e39, histLineT), border_width = 1, frame_color = color.new(#2a2e39, histLineT), frame_width = 1)
 hTz = histTz == "Exchange" ? syminfo.timezone : histTz
 // dd/mm HH:mm this year, dd/mm/yy HH:mm for older years
 f_hDate(int t) => na(t) ? "-" : year(t, hTz) == year(timenow, hTz) ? str.format_time(t, "dd/MM HH:mm", hTz) : str.format_time(t, "dd/MM/yy HH:mm", hTz)
@@ -1500,7 +1503,7 @@ f_hShort(string n) =>
 f_hWhy(string w) => w == "Stop Loss" ? "SL" : w == "Breakeven stop" ? "Breakeven" : w == "Trailing stop" ? "Trail stop" : w == "Opposite signal" ? "Flipped" : w == "TP3" ? "TP3 🎯" : w
 f_hHits(int st) => (st >= 1 ? "✅" : "❌") + (st >= 2 ? "✅" : "❌") + (st >= 3 ? "✅" : "❌")
 f_hCell(int c, int r, string t, color tc, int sz, color bg) =>
-    table.cell(ht, c, r, t, text_color = tc, text_size = sz == 0 ? size.tiny : sz == 1 ? size.small : size.normal, text_halign = text.align_left, bgcolor = bg)
+    table.cell(ht, c, r, t, text_color = color.new(tc, histTxtT), text_size = sz == 0 ? size.tiny : sz == 1 ? size.small : size.normal, text_halign = text.align_left, bgcolor = bg)
 f_hR(float r) => (r >= 0 ? "+" : "") + str.tostring(r, "#.##") + "R"
 var array<line>  pickLn = array.new<line>()
 var array<label> pickLb = array.new<label>()
@@ -1514,7 +1517,7 @@ if barstate.islast
     array.clear(pickLb)
     if histOn
         hz = histSzIn == "Tiny" ? 0 : histSzIn == "Small" ? 1 : 2
-        bg0 = color.new(#1e2433, hudBgT)
+        bg0 = color.new(#1e2433, histBgT)
         bgSel = color.new(#ffa726, 70)
         winP = hCnt > 0 ? 100.0 * hWins / hCnt : 0.0
         f_hCell(0, 0, "📜", #ffa726, hz, bg0)
