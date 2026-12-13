@@ -38,7 +38,7 @@ const BINGX_API_SECRET = process.env.BINGX_API_SECRET;
 const BINGX_BASE_URL   = process.env.BINGX_BASE_URL || "https://open-api-vst.bingx.com";   // VST demo by default
 const IS_LIVE = !BINGX_BASE_URL.includes("vst");
 const DATA_DIR = process.env.DATA_DIR || __dirname;
-const SERVER_VERSION = "v27.7";
+const SERVER_VERSION = "v28.0";
 
 // v25.1 — one codebase, two deployments. The demo service keeps the defaults.
 // A second Railway service runs the REAL-money "Aggro only" copy with:
@@ -952,6 +952,13 @@ const AGGRO_COINS = (process.env.AGGRO_COINS || "ZRO,XRP,LINK,AVAX,ADA,OP").spli
 // Used to collect forward evidence on new markets (silver, platinum) before they get real orders. Results at /paper.
 const AGGRO_PAPER_COINS = (process.env.AGGRO_PAPER_COINS || "").split(",").map(c => c.trim().toUpperCase()).filter(c => c && !AGGRO_COINS.includes(c));
 const AG_PIV = 3;
+// v28 SCOUT (see scout.js): both-sides 1H engine. Reversal longs only when coin 4H+1H AND the market (BTC 4H+1H, most coins' 4H)
+// flipped up; pullbacks with the 1D trend on a 1H CHoCH. Own risk, own cap, BE at +1R then 2xATR trail, max 72h.
+const SCOUT = (process.env.SCOUT || "off").toLowerCase() === "on";
+const SCOUT_RISK = Math.max(0.0005, Math.min(0.01, Number(process.env.SCOUT_RISK || 0.0025)));
+const SCOUT_MAX_SAME = parseInt(process.env.SCOUT_MAX_SAME || "6", 10);
+const SCOUT_MAX_HOURS = Number(process.env.SCOUT_MAX_HOURS || 72);
+const scoutLib = require("./scout");
 
 // v26.1: candles are cached until the next bar closes (a 4H candle can't change before then) and every
 // download retries up to 3 times. Before this, ~40 calls every 5 min hit BingX's limits and scans failed
@@ -1127,7 +1134,8 @@ async function cfScan(symbol, tf, strats = CF_NAMES, shadow = false) {
 
 async function agEnter(a, symbol, sig, pos) {
   const coin = symbol.replace("-USDT", ""), side = sig.side, leg = side === "Long" ? "LONG" : "SHORT";
-  const allow = await aggroAllow(symbol);
+  const scout = sig.eng === "scout";
+  const allow = scout ? { L: true, S: true, r: null } : await aggroAllow(symbol);
   if (!allow[sig.d || (side === "Long" ? "L" : "S")]) { console.log(`Aggro: ${symbol} ${side} skipped, against the coin's 28-day trend`); return; }
   const px = await lastPrice(coin); if (!px) return;
   if ((sig.tf || "1h") === "4h" && Math.abs(px - sig.stop) / px < AGGRO_MIN_STOP) sig = { ...sig, stop: side === "Long" ? px * (1 - AGGRO_MIN_STOP) : px * (1 + AGGRO_MIN_STOP) };
@@ -1136,7 +1144,7 @@ async function agEnter(a, symbol, sig, pos) {
   if (d < dMin || d > dMax || (side === "Long" ? sig.stop >= px : sig.stop <= px)) { console.log(`Aggro: ${symbol} ${side} skipped, stop distance ${(d * 100).toFixed(2)}%`); return; }
   if (pos.positions.some(p => p.symbol === symbol && p.direction === side)) { console.log(`Aggro v2: ${symbol} ${side} skipped, that side is already held${AGGRO_SEPARATE ? " on the Aggro account" : " (Core or another trade)"}`); return; }
   // v27.3 flip guard
-  const flipUntil = agFlipPause(a, side);
+  const flipUntil = scout ? 0 : agFlipPause(a, side);
   if (flipUntil) {
     a.flipNotified = a.flipNotified || {};
     if (a.flipNotified[side] !== flipUntil) {
@@ -1147,8 +1155,9 @@ async function agEnter(a, symbol, sig, pos) {
     return "flip";
   }
   // v26.9 position cap: checked only after every other filter passed, so a skip here is a real lost setup
-  const same = (a.open || []).filter(t => t.side === side).length;
-  if (AGGRO_MAX_SAME > 0 && same >= AGGRO_MAX_SAME) {
+  const same = (a.open || []).filter(t => t.side === side && (t.eng === "scout") === scout).length;
+  if (scout && SCOUT_MAX_SAME > 0 && same >= SCOUT_MAX_SAME) { console.log(`Scout: ${symbol} ${side} skipped, already ${same} Scout ${side} trades (cap ${SCOUT_MAX_SAME})`); return "cap"; }
+  if (!scout && AGGRO_MAX_SAME > 0 && same >= AGGRO_MAX_SAME) {
     a.capSkips = (a.capSkips || 0) + 1; writeAggro(a);
     console.log(`Aggro: ${symbol} ${side} skipped, already ${same} ${side} trades open (cap ${AGGRO_MAX_SAME})`);
     await sendTelegram(`⏸️ <b>Aggro setup skipped: position cap</b>\n${coin}USDT ${side} │ ${sig.score}/${AGGRO_STRATS.length}\nAlready ${same} ${side.toLowerCase()} trades open (cap ${AGGRO_MAX_SAME}), to limit one-direction market risk.`);
@@ -1160,7 +1169,7 @@ async function agEnter(a, symbol, sig, pos) {
   // the stop: survives the 0.3-0.85% stop slippage seen on demo. Dollar risk is unchanged (sized by stop distance, not leverage).
   const lev = Math.max(1, Math.min(AGGRO_LEVERAGE, Math.floor(1 / ((AGGRO_ISOLATED ? 2 : 1.5) * d))));
   const bal = (AGGRO_SEPARATE || AGGRO_USE_EQUITY) && agEq ? agEq : a.balance;   // own/live account -> real equity compounds
-  let notional = (bal * AGGRO_RISK) / d;
+  let notional = (bal * (scout ? SCOUT_RISK : AGGRO_RISK)) / d;
   const cap = (available || 0) * MAX_MARGIN_FRACTION * lev;
   if (notional > cap) notional = cap;
   let qty = Number((notional / px).toFixed(prec));
@@ -1221,6 +1230,33 @@ async function agEnter(a, symbol, sig, pos) {
   if (!stop.ok) {   // v26.9 SAFETY: no stop = no trade. Close it rather than hold an unprotected position.
     const c = await agOrder({ symbol, side: exitSide, positionSide: leg, type: "MARKET", quantity: filled });
     await sendTelegram(`🚨 <b>Aggro: stop could not be placed</b> ${symbol} ${side}\nBingX refused the stop 4 times: ${JSON.stringify(stop.r).slice(0, 150)}\n${c.ok ? "The position was closed at market so it is not left unprotected." : "Closing it ALSO failed. Close it in the BingX app now."}`);
+    return;
+  }
+  if (scout) {
+    const t = { symbol, side, leg, entry: fillPx, stop: sig.stop, stop0: sig.stop, R, qty: filled, stopId: stop.id, exit: "scout", eng: "scout", be: false,
+                riskVST: +(filled * R).toFixed(2), lev, d, makerPct, marginMode, marginWhy, openedAt: Date.now(), signalT: sig.t, signalBarEnd: sig.t + 3600000,
+                tf: "1h", pat: sig.pat, trig: sig.trig, votes: sig.votes };
+    a.open = a.open || []; a.open.push(t); writeAggro(a);
+    const vv = v => (v > 0 ? "🟢 up" : v < 0 ? "🔴 down" : "⚪ flat");
+    const why = sig.pat === "reversal"
+      ? `🔄 <b>Reversal long</b>: ${coin}'s daily trend is still down, but its 4H and 1H have both flipped up, and the market agrees (BTC 4H + 1H up, most coins' 4H up). A real bounce, not a lone wick.`
+      : `↩️ <b>Pullback ${side.toLowerCase()}</b>: the daily trend is ${side === "Long" ? "up" : "down"}, the 4H pulled back against it, and the 1H just turned back ${side === "Long" ? "up" : "down"} with a change of character. Re-joining the main trend.`;
+    const trigTxt = { sweep: "liquidity sweep & reclaim of the 24h " + (side === "Long" ? "low" : "high"), choch: "1H change of character (CHoCH)", breakout: "strong candle breaking the 24h range" }[sig.trig] || sig.trig;
+    await sendTelegram(`🧭 <b>Trade Setup · SCOUT</b> (demo, both-sides engine)
+
+<b>${coin}USDT</b> │ ${side} │ 1H │ ${lev}x
+${why}
+
+<b>Trigger:</b> ${trigTxt}
+<b>Timeframes:</b> 1D ${vv(sig.votes.d1)} │ 4H ${vv(sig.votes.h4)} │ 1H ${vv(sig.votes.h1)}
+
+<b>Entry:</b> $${agFmt(fillPx)} ${makerPct >= 100 ? "(maker ✅ low fee)" : makerPct > 0 ? `(${makerPct}% maker, rest market)` : "(market)"}
+<b>Stop loss:</b> $${agFmt(sig.stop)} (${(d * 100).toFixed(2)}% away, beyond the trigger)
+<b>Breakeven:</b> at +1R ($${agFmt(fillPx + sgn * R)}) the stop moves to entry
+<b>Then:</b> stop trails 2× ATR behind price, no fixed TP, max ${SCOUT_MAX_HOURS}h
+
+<b>Size:</b> ${filled} ${coin} (≈ ${agFmt(+(filled * px).toFixed(0))} VST) │ ${marginMode === "isolated" ? "isolated 🛡️" : "cross"} │ risk ≈ ${agFmt(+(filled * R).toFixed(0))} VST (${+(SCOUT_RISK * 100).toFixed(2)}%)
+✅ Stop placed`);
     return;
   }
   const trail2 = AGGRO_EXIT === "trail2";
@@ -1288,9 +1324,28 @@ async function agManage(a, pos) {
             await sendTelegram(`♻️ <b>Profit banked for Core</b>\nAggro doubled, so ${bank.toFixed(0)} VST of its profit is locked away from 40x and handed to Core (same account, Core sizes from total equity).\nAggro now trades from ${a.balance.toFixed(0)} VST │ banked so far: ${a.banked.toFixed(0)} VST`);
           }
         }
-        (a.history = a.history || []).push({ symbol: t.symbol, side: t.side, R, pnl: +pnl.toFixed(2), exit: t.exit || "tp1", real, closedAt: new Date().toISOString() });
-        await sendTelegram(`🎰 <b>Aggro v2 trade closed</b> (demo)\n${t.symbol} ${t.side} ${t.lev}x: ≈ ${R > 0 ? "+" : ""}${R}R = ${pnl > 0 ? "+" : ""}${pnl.toFixed(0)} VST${t.part ? " (TP1 hit, runner stopped)" : t.trail ? " (locked +1R, then trailed)" : ""}\nAggro balance: ${a.balance.toFixed(0)} VST (${((a.balance / a.start - 1) * 100).toFixed(0)}% from start) │ ${a.wins}W / ${a.trades - a.wins}L${a.busted ? "\n💀 Below 10% of the starting budget, Aggro has stopped." : ""}`);
+        (a.history = a.history || []).push({ symbol: t.symbol, side: t.side, R, pnl: +pnl.toFixed(2), exit: t.exit || "tp1", real, eng: t.eng || "aggro", pat: t.pat, closedAt: new Date().toISOString() });
+        await sendTelegram(`${t.eng === "scout" ? `🧭 <b>Scout trade closed</b> (${t.pat})` : "🎰 <b>Aggro v2 trade closed</b>"} (demo)\n${t.symbol} ${t.side} ${t.lev}x: ≈ ${R > 0 ? "+" : ""}${R}R = ${pnl > 0 ? "+" : ""}${pnl.toFixed(0)} VST${t.part ? " (TP1 hit, runner stopped)" : t.trail ? " (locked +1R, then trailed)" : ""}\nAggro balance: ${a.balance.toFixed(0)} VST (${((a.balance / a.start - 1) * 100).toFixed(0)}% from start) │ ${a.wins}W / ${a.trades - a.wins}L${a.busted ? "\n💀 Below 10% of the starting budget, Aggro has stopped." : ""}`);
         continue;
+      }
+      if (t.exit === "scout") {   // v28: breakeven at +1R, then 2x ATR(1H) trail, time exit after SCOUT_MAX_HOURS
+        const exitSide = t.side === "Long" ? "SELL" : "BUY", coin = t.symbol.replace("-USDT", "");
+        const h = await agKlines(t.symbol, "1h", 300);
+        const { stop: best, be } = scoutLib.trailStop(t, h);
+        const tighter = sgn > 0 ? best > t.stop : best < t.stop;
+        const px = await lastPrice(coin);
+        const timeUp = Date.now() - t.openedAt > SCOUT_MAX_HOURS * 3600000;
+        if (px && (timeUp || (tighter && (sgn > 0 ? px <= best : px >= best)))) {
+          await agCancel(t.symbol, t.stopId);
+          const c = await agOrder({ symbol: t.symbol, side: exitSide, positionSide: t.leg, type: "MARKET", quantity: now });
+          if (c.ok) { t.stop = px; t.stopId = null; console.log(`Scout: ${t.symbol} ${t.side} closed at market (${timeUp ? "time exit" : "trail level already passed"})`); }
+        } else if (tighter) {
+          const st = await agMoveStop(t, exitSide, now, best);
+          if (!st.ok) {
+            await sendTelegram(`🚨 <b>Scout stop move failed</b> ${t.symbol} ${t.side}: ${JSON.stringify(st.r).slice(0, 150)}\n${st.restored ? `The previous stop ($${agFmt(t.stop)}) is still in place. Retrying next check.` : "NO stop could be placed. The watchdog retries every 5 min; check BingX."}`);
+          } else if (be && !t.be) { t.be = true; await sendTelegram(`🛡️ <b>Scout +1R reached</b> ${t.symbol} ${t.side}: stop moved to breakeven ($${agFmt(best)}), now trailing 2× ATR.`); }
+        }
+        still.push(t); continue;
       }
       if (t.exit === "trail2") {   // v26 exit: at +2R lock +1R, then trail under 4H swings; time exit after AGGRO_MAX_DAYS
         const tfms = (t.tf || "4h") === "4h" ? 14400000 : 3600000, coin = t.symbol.replace("-USDT", "");
@@ -1377,6 +1432,46 @@ async function agManage(a, pos) {
   a.open = still;
 }
 
+// v28 Scout scan: once per closed 1H candle. Loads 1H/4H/1D for every crypto coin (same cache the observer uses),
+// works out the whole-market vote (BTC 4H + 1H, share of coins whose 4H is up/down), then checks each coin's last candle.
+async function scoutScan(a, pos) {
+  if (!pos.checked) return;
+  const coins = AGGRO_COINS.filter(c => !c.startsWith("NCCO"));   // gold/metals untested for Scout
+  const X = {};
+  for (const c of coins) {
+    try {
+      const sym = `${c}-USDT`;
+      const [h, h4, d1] = await Promise.all([agKlines(sym, "1h", 300), agKlines(sym, "4h", 300), agKlines(sym, "1d", 120)]);
+      if (h.length >= 100 && h4.length >= 60 && d1.length >= 55) X[c] = { h, v4: scoutVotes(h4).at(-1), vD: scoutVotes(d1).at(-1) };
+    } catch (e) { console.error(`Scout klines ${c} (non-fatal):`, e.message); }
+  }
+  const n = Object.keys(X).length; if (!X.BTC || n < 10) return;
+  const btcH = scoutVotes(X.BTC.h).at(-1), btc4 = X.BTC.v4;
+  const share = d => Object.values(X).filter(x => x.v4 === d).length > n / 2;
+  const mkt = { L: btcH === 1 && btc4 === 1 && share(1), S: btcH === -1 && btc4 === -1 && share(-1) };
+  a.scoutBar = a.scoutBar || {}; a.scoutFire = a.scoutFire || {};
+  a.scoutMkt = { at: new Date().toISOString(), ...mkt, btc1h: btcH, btc4h: btc4, up4h: Object.values(X).filter(x => x.v4 === 1).length, down4h: Object.values(X).filter(x => x.v4 === -1).length, n };
+  for (const [c, x] of Object.entries(X)) {
+    const i = x.h.length - 1, bar = x.h[i];
+    if (a.scoutBar[c] === bar.t) continue;
+    a.scoutBar[c] = bar.t;
+    if (Date.now() - (bar.t + 3600000) > 50 * 60000) continue;          // stale candle (e.g. after a restart): don't act late
+    if (a.scoutFire[c] && bar.t + 3600000 - a.scoutFire[c] < 4 * 3600000) continue;   // one setup per coin per 4h (as tested)
+    const r = scoutLib.detect(x.h, i, x.v4, x.vD, mkt);
+    if (!r.fired) continue;
+    a.scoutFire[c] = bar.t + 3600000; writeAggro(a);
+    if (!r.setup) continue;
+    const s = r.setup, symbol = `${c}-USDT`;
+    if ((a.open || []).some(t => t.symbol === symbol && t.eng === "scout")) continue;   // one Scout trade per coin
+    console.log(`Scout: ${symbol} ${s.side} ${s.pat} (${s.trig})`);
+    try { await agEnter(a, symbol, { ...s, d: s.d === 1 ? "L" : "S", eng: "scout", tf: "1h", score: 0, agree: [], triggers: [] }, pos); }
+    catch (err) { console.error(`Scout enter ${symbol} failed (non-fatal):`, err.message); }
+  }
+  writeAggro(a);
+}
+const scoutVoteCache = new WeakMap();
+function scoutVotes(b) { let v = scoutVoteCache.get(b); if (!v) { v = require("./observer").votes(b); scoutVoteCache.set(b, v); } return v; }
+
 let aggroRunning = false;
 async function aggroTick() {
   if (!AGGRO || !BINGX_API_KEY || !BINGX_API_SECRET) return;
@@ -1419,6 +1514,7 @@ async function aggroTick() {
         if (res === "nomargin") { delete a.lastEntryT[symbol]; writeAggro(a); }   // v25.6: retry this setup next scan
       } catch (err) { console.error(`Aggro enter ${symbol} failed (non-fatal):`, err.message); }
     }
+    if (SCOUT) { try { await scoutScan(a, await getOpenPositions(AG_ACCT)); } catch (err) { console.error("Scout scan failed (non-fatal):", err.message); } }
   } catch (err) { console.error("aggroTick failed (non-fatal):", err.message); } finally { aggroRunning = false; }
 }
 
@@ -1730,7 +1826,9 @@ ${aggroLine}
 
 ${seenLine}
 
-${(() => { try { const ob = observer.summary(), p = ob.byPattern || {}, f = k => p[k]?.closed ? `${p[k].totalR_trail}R/${p[k].closed}` : "0 closed";
+${SCOUT ? (() => { const sc = (a.history || []).filter(h => h.eng === "scout"), w = sc.filter(h => h.R > 0).length, tot = sc.reduce((s, h) => s + (h.R || 0), 0);
+  const op = (a.open || []).filter(t => t.eng === "scout").map(t => `${t.symbol.replace("-USDT", "")} ${t.side}${t.be ? " 🛡️" : ""}`), m = a.scoutMkt;
+  return `🧭 <b>Scout (both sides, live demo)</b>: ${sc.length ? `${w}W / ${sc.length - w}L, ${tot >= 0 ? "+" : ""}${tot.toFixed(1)}R` : "no closed trades yet"} │ open: ${op.length ? op.join(", ") : "none"}${m ? `\n   Market now: BTC 4H ${m.btc4h > 0 ? "up" : m.btc4h < 0 ? "down" : "flat"} / 1H ${m.btc1h > 0 ? "up" : m.btc1h < 0 ? "down" : "flat"} │ coins 4H up ${m.up4h} / down ${m.down4h} → reversal longs ${m.L ? "✅ allowed" : "⏸️ waiting for a market-wide flip"}` : ""}\n\n`; })() : ""}${(() => { try { const ob = observer.summary(), p = ob.byPattern || {}, f = k => p[k]?.closed ? `${p[k].totalR_trail}R/${p[k].closed}` : "0 closed";
   return `👁️ <b>Observer (both sides, no orders)</b>: ${ob.setupsSeen} setups │ pullback ${f("pullback")} │ early reversal ${f("earlyReversal")}\n`; } catch { return ""; } })()}${(() => { const nm = paperSummary().newMarketsPaper; return AGGRO_PAPER_COINS.length ? `🥈 <b>Metals paper (no orders)</b>: ${nm.setupsSeen} setups │ ${nm.all.closed ? `${nm.all.totalR}R over ${nm.all.closed} closed (${nm.all.winRatePct}% win)` : "0 closed yet"}\n` : ""; })()}${(() => { const ps = paperSummary(); return `🧪 <b>Paper test (wait for confirmation)</b>: ${ps.setupsSeen} setups │ live rule ${ps.base.closed ? `${ps.base.totalR}R over ${ps.base.closed}` : "0 closed"} vs wait-to-confirm ${ps.e1b.closed ? `${ps.e1b.totalR}R over ${ps.e1b.closed}` : "0 closed"}`; })()}
 
 ${(a.open || []).length || held.length ? "" : "Quiet = no setup passed the rules yet. Not broken, just waiting."}`.trim();

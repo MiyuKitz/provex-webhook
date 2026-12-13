@@ -24,5 +24,10 @@
   "AGGRO_BREAK_STOPS": 0,
   "AGGRO_BREAK_WINDOW_H": 12,
   "AGGRO_BREAK_PAUSE_H": 24,
-  "_why_v27_3": "Dec 2 2026, shipped as option C (Krysie approved): max 6 same-direction + 0.5% Aggro risk (v26.9), maker post-only entries, gold added, TS Flow sync. Fixed-count flip guard is OFF (AGGRO_BREAK_STOPS 0): Krysie wants a flexible, market-based flip detector instead (ratio of coins/trades, next research step). Scoreboard kept continuous (no reset)."
+  "_why_v27_3": "Dec 2 2026, shipped as option C (Krysie approved): max 6 same-direction + 0.5% Aggro risk (v26.9), maker post-only entries, gold added, TS Flow sync. Fixed-count flip guard is OFF (AGGRO_BREAK_STOPS 0): Krysie wants a flexible, market-based flip detector instead (ratio of coins/trades, next research step). Scoreboard kept continuous (no reset).",
+  "SCOUT": "on",
+  "SCOUT_RISK": 0.0025,
+  "SCOUT_MAX_SAME": 6,
+  "SCOUT_MAX_HOURS": 72,
+  "_why_v28": "Dec 14 2026, Krysie: 'build it and let it live'. Scout = both-sides 1H engine (scout.js). Reversal LONGS only when the coin's 4H+1H AND the market (BTC 4H+1H, most coins' 4H) flipped up; pullbacks with the 1D trend on a 1H CHoCH (both sides). BE at +1R, 2xATR trail, 72h max, 0.25% risk, max 6 Scout trades per direction. Replay Jul 2023-Dec 12 2026, 28 coins, costs in: Aggro +213R/maxDD -66R -> Aggro+Scout +360R/-67R (0.5%-risk units), longs 1,054 -> 2,855, both halves positive; last 12 months Scout ~breakeven, so watch it. Tested and NOT added: short brake on 4H+1H flip (worse recently), market-wide brake (worse), reversal shorts (lose)."
 }
